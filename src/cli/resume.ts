@@ -64,6 +64,7 @@ import {
   type InterviewResult,
 } from "./interview.ts";
 import { inspectSpec, specPaths, type ChoiceResolvers } from "./new.ts";
+import { loadInterviewRulesFile } from "./non-interactive.ts";
 import { PERSONA_FORM_RE, formatPersonaString } from "./persona.ts";
 
 // samospec #180 FIX 1: 600 min, in lockstep with iterate's default
@@ -257,6 +258,24 @@ export async function runResume(
     // Case B: persona present but interview missing. Re-enter interview.
     let interview: InterviewResult | null = null;
     if (!inspected.hasInterview) {
+      // A spec started with --interview-rules-file keeps the file's
+      // path; read it again (same checks as `new`) before any write or
+      // model call. Specs started without it resume exactly as before.
+      let interviewRules: string | undefined;
+      const rulesFile = state.input?.interview_rules_file;
+      if (rulesFile !== undefined) {
+        const loaded = loadInterviewRulesFile(rulesFile, "resume");
+        if (!loaded.ok) {
+          errors.push(loaded.error);
+          return {
+            exitCode: 1,
+            stdout: lines.join("\n"),
+            stderr: `${errors.join("\n")}\n`,
+          };
+        }
+        interviewRules = loaded.rules;
+      }
+
       notice(`resuming interview for '${input.slug}' (persona: ${personaStr})`);
       nextState = ensurePhaseAtLeast(nextState, "interview", input.now);
       writeState(paths.statePath, nextState);
@@ -275,6 +294,7 @@ export async function runResume(
             ...(state.input?.idea !== undefined
               ? { idea: state.input.idea }
               : {}),
+            ...(interviewRules !== undefined ? { interviewRules } : {}),
             ...(input.leadEffort !== undefined
               ? { effort: input.leadEffort }
               : {}),

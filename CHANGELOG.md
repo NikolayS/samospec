@@ -23,6 +23,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `interview.json` with a strict schema and cannot `resume` a file that
   contains it, so do not roll back across this change while interviews
   are in progress.
+- **`samospec new --interview-rules-file <path>` — rules from the
+  hosting service for the interview.** A service that runs samospec
+  can say what the result cannot do (for example "cannot send email
+  yet"), so the lead does not offer answer options it cannot build.
+  The text goes into the interview prompt only, in a delimited block
+  after the idea; never into the idea, the spec, the persona, draft or
+  review prompts. UTF-8 text, at most 4000 bytes, not empty, checked
+  before any model call (exit 1 otherwise). `state.json` keeps the
+  file's absolute path (`input.interview_rules_file`) and `resume`
+  reads it again; versions before this change cannot read such a
+  `state.json`. Without the flag every prompt is byte-identical.
 
 ## [0.9.0] - 2026-05-29
 

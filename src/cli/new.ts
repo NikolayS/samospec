@@ -199,6 +199,14 @@ export interface RunNewInput {
    * back to the unified `high` default internally.
    */
   readonly leadEffort?: EffortLevel;
+  /**
+   * Rules from the service that hosts the result
+   * (`--interview-rules-file`): `text` is the file's validated, trimmed
+   * content and goes to the interview only; `file` is its absolute
+   * path, stored in `state.input.interview_rules_file` so `samospec
+   * resume` reads the rules again.
+   */
+  readonly interviewRules?: { readonly file: string; readonly text: string };
 }
 
 // ---------- CLI entry ----------
@@ -462,9 +470,18 @@ export async function runNew(
     // make progress so a crash leaves a truthful state record.
     // #85: persist input.idea immediately so resume and iterate can
     // thread it into prompt builders even if new is interrupted early.
+    // The interview rules file is kept by path, not by text: this file
+    // is a context file of the draft, and the rules are for the
+    // interview only.
+    const stateInput = {
+      ...(input.idea.trim().length > 0 ? { idea: input.idea } : {}),
+      ...(input.interviewRules !== undefined
+        ? { interview_rules_file: input.interviewRules.file }
+        : {}),
+    };
     let state = {
       ...newState({ slug: input.slug, now: input.now }),
-      ...(input.idea.trim().length > 0 ? { input: { idea: input.idea } } : {}),
+      ...(Object.keys(stateInput).length > 0 ? { input: stateInput } : {}),
     };
     const statePath = path.join(slugDir, "state.json");
     writeState(statePath, state);
@@ -584,6 +601,9 @@ export async function runNew(
           outputPath: interviewPath,
           now: input.now,
           idea: input.idea,
+          ...(input.interviewRules !== undefined
+            ? { interviewRules: input.interviewRules.text }
+            : {}),
           ...(input.leadEffort !== undefined
             ? { effort: input.leadEffort }
             : {}),

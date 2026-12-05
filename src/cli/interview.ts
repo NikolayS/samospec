@@ -44,7 +44,7 @@ import type {
   EffortLevel,
   StructuredAskInput,
 } from "../adapter/types.ts";
-import { wrapUntrustedText } from "../context/envelope.ts";
+import { wrapCallerText, wrapUntrustedText } from "../context/envelope.ts";
 import { PERSONA_FORM_RE } from "./persona.ts";
 
 // ---------- constants ----------
@@ -159,6 +159,13 @@ export interface RunInterviewInput {
    * subject and to select the appropriate language guardrail.
    */
   readonly idea?: string;
+  /**
+   * Rules from the service that runs samospec and hosts the result
+   * (`--interview-rules-file`), e.g. what the result cannot do yet.
+   * Shown to the lead in its own block after the idea; never part of
+   * the idea or the spec. Absent or blank: the prompt is unchanged.
+   */
+  readonly interviewRules?: string;
 }
 
 export interface InterviewResult {
@@ -207,6 +214,7 @@ function buildInterviewPrompt(input: {
   persona: string;
   explain: boolean;
   idea?: string;
+  interviewRules?: string;
 }): string {
   const explainPreamble = input.explain
     ? "Use plain English for any user-facing copy. Avoid engineer-terse " +
@@ -250,10 +258,25 @@ function buildInterviewPrompt(input: {
         "may be unrelated; the questions must be about the idea.\n\n"
       : "";
 
+  // Rules from the service that hosts the result (what it cannot do
+  // yet), so the lead does not offer options it cannot build. Wrapped
+  // in a nonce delimiter like the idea, so the text cannot pass for the
+  // prompt's own sections; unlike the idea it is not marked untrusted,
+  // because the caller means it to be followed.
+  const rules = input.interviewRules?.trim() ?? "";
+  const rulesBlock =
+    rules.length > 0
+      ? "## Rules from the service that hosts the website " +
+        "(not the customer's words)\n" +
+        wrapCallerText("interview-rules.txt", rules) +
+        "\n"
+      : "";
+
   return (
     explainPreamble +
     stackGuardrail +
     ideaBlock +
+    rulesBlock +
     `You are the samospec lead, playing the persona: ${input.persona}. ` +
     "Propose up to FIVE (5) high-signal strategic questions that the " +
     "user must answer to produce a v0.1 spec. Fewer is fine; more than 5 " +
@@ -374,6 +397,9 @@ export async function runInterview(
     persona: input.persona,
     explain: input.explain,
     ...(input.idea !== undefined ? { idea: input.idea } : {}),
+    ...(input.interviewRules !== undefined
+      ? { interviewRules: input.interviewRules }
+      : {}),
   });
 
   // samo.team #435: ask the lead, dedupe-check the response, re-prompt

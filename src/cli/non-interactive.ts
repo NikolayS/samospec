@@ -29,7 +29,7 @@
 // see tests/cli/new-answers-file.test.ts, tests/cli/new-accept-persona.test.ts,
 // and tests/cli/new-interview-protocol-jsonl.test.ts.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 import type { InterviewSelect } from "./interview.ts";
 import type { ChoiceResolvers } from "./new.ts";
@@ -150,6 +150,73 @@ export function loadIdeaFile(filePath: string): LoadIdeaResult {
     };
   }
   return { ok: true, idea };
+}
+
+// ---------- interview-rules-file loader ----------
+
+/** Largest accepted `--interview-rules-file`, in bytes (before trimming). */
+export const INTERVIEW_RULES_MAX_BYTES = 4000 as const;
+
+export type LoadInterviewRulesResult =
+  | { readonly ok: true; readonly rules: string }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Read a `--interview-rules-file <path>`: rules from the service that
+ * runs samospec and hosts the result (for example what it cannot do
+ * yet). They reach the interview prompt only, never the idea, the
+ * spec or a file in the repository.
+ *
+ * The file must be a regular file (a symbolic link is followed, as
+ * for `--idea-file`), at most INTERVIEW_RULES_MAX_BYTES bytes, valid
+ * UTF-8 text without NUL bytes, and contain at least one
+ * non-whitespace character. Surrounding whitespace is trimmed. Errors
+ * are one sentence naming the path and the reason. `samospec resume`
+ * reads the file again (its path is kept in state.json), hence the
+ * command name in the message.
+ */
+export function loadInterviewRulesFile(
+  filePath: string,
+  command: "new" | "resume" = "new",
+): LoadInterviewRulesResult {
+  const prefix = `samospec ${command}: --interview-rules-file`;
+  const fail = (reason: string): LoadInterviewRulesResult => ({
+    ok: false,
+    error: `${prefix} ${reason}: ${filePath}`,
+  });
+  let raw: Buffer;
+  try {
+    const stat = statSync(filePath);
+    if (!stat.isFile()) return fail("is not a regular file");
+    if (stat.size > INTERVIEW_RULES_MAX_BYTES) {
+      return fail(
+        `is larger than ${String(INTERVIEW_RULES_MAX_BYTES)} bytes ` +
+          `(${String(stat.size)} bytes)`,
+      );
+    }
+    raw = readFileSync(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return fail("does not exist");
+    }
+    const reason = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `${prefix} could not be read: ${filePath} (${reason})`,
+    };
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  } catch {
+    return fail("is not valid UTF-8 text");
+  }
+  if (text.includes("\u0000")) return fail("is not valid UTF-8 text");
+  const rules = text.trim();
+  if (rules.length === 0) {
+    return fail("is empty (no non-whitespace content)");
+  }
+  return { ok: true, rules };
 }
 
 /**
