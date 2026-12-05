@@ -166,6 +166,15 @@ export const stateSchema = z
       .object({
         /** Original --idea string (AUTHORITATIVE per SPEC §7 v0.4.0). */
         idea: z.string().optional(),
+        /**
+         * Absolute path of `--interview-rules-file` (rules from the
+         * operator running samospec), kept only until interview.json
+         * exists: `samospec resume` reads it again when it re-runs the
+         * interview. The path, not the text, is stored: state.json is a
+         * context file of the draft, and the rules must reach the
+         * interview prompt only.
+         */
+        interview_rules_file: z.string().min(1).optional(),
       })
       .strict()
       .optional(),

@@ -46,6 +46,7 @@ import {
   emitProtocolComplete,
   loadAnswersFile,
   loadIdeaFile,
+  loadInterviewRulesFile,
 } from "./cli/non-interactive.ts";
 import { runBrief } from "./cli/brief.ts";
 import { runPublish } from "./cli/publish.ts";
@@ -306,6 +307,13 @@ const USAGE =
   "      Read the idea from a file instead of --idea. Preferred for long,\n" +
   "      structured ideas (AI agents, CI): avoids fragile shell-quoting.\n" +
   "      Mutually exclusive with --idea.\n" +
+  "  --interview-rules-file <path>\n" +
+  "      Rules from the operator running samospec (e.g. what the result\n" +
+  "      cannot do yet), shown to the interview only; never added to\n" +
+  "      the idea or the spec. UTF-8 text, at most 4000 bytes. Keep it\n" +
+  "      outside the repository (or in a git-ignored path) and at a\n" +
+  "      stable path until the interview has finished: `samospec\n" +
+  "      resume` reads it again.\n" +
   "  --effort <max|high|medium|low|off>\n" +
   "      Unified reasoning effort for ALL seats (lead + both reviewers).\n" +
   "      Trades depth vs speed. Overrides per-seat config. Precedence:\n" +
@@ -515,6 +523,15 @@ interface NewArgs {
    */
   readonly ideaFile?: string;
   /**
+   * `--interview-rules-file <path>`: rules from the operator running
+   * samospec (e.g. what the result cannot do yet). Read and validated
+   * in `runNewCommand` before any model call; the text reaches the
+   * interview prompt only, and the absolute path is kept in state.json
+   * until the interview is recorded, so `samospec resume` can read it
+   * again.
+   */
+  readonly interviewRulesFile?: string;
+  /**
    * v0.7.0: `--interview-protocol jsonl` — machine-driven interview.
    * When set, samospec emits one JSON event per line on stdout
    * ({"type":"persona-proposal"…}, {"type":"question"…}, {"type":"complete"})
@@ -594,6 +611,7 @@ function parseNewArgs(argv: readonly string[]): NewArgs | string | ParseError {
   let interviewProtocol: "jsonl" | undefined;
   let effort: EffortLevel | undefined;
   let ideaFile: string | undefined;
+  let interviewRulesFile: string | undefined;
   let ideaSeen = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -693,6 +711,23 @@ function parseNewArgs(argv: readonly string[]): NewArgs | string | ParseError {
       ideaFile = raw;
       continue;
     }
+    if (token === "--interview-rules-file") {
+      const raw = argv[i + 1] ?? "";
+      i += 1;
+      if (raw.length === 0 || raw.startsWith("--")) {
+        return "samospec new: --interview-rules-file requires a path";
+      }
+      interviewRulesFile = raw;
+      continue;
+    }
+    if (token.startsWith("--interview-rules-file=")) {
+      const raw = token.slice("--interview-rules-file=".length);
+      if (raw.length === 0) {
+        return "samospec new: --interview-rules-file requires a path";
+      }
+      interviewRulesFile = raw;
+      continue;
+    }
     if (token === "--idea") {
       idea = argv[i + 1] ?? "";
       ideaSeen = true;
@@ -763,6 +798,7 @@ function parseNewArgs(argv: readonly string[]): NewArgs | string | ParseError {
     ...(interviewProtocol !== undefined ? { interviewProtocol } : {}),
     ...(effort !== undefined ? { effort } : {}),
     ...(ideaFile !== undefined ? { ideaFile } : {}),
+    ...(interviewRulesFile !== undefined ? { interviewRulesFile } : {}),
   };
 }
 
@@ -916,9 +952,25 @@ async function runNewCommand(rest: readonly string[], deps: RunCliDeps = {}) {
     }
     effectiveIdea = loaded.idea;
   }
+  // Same for --interview-rules-file: read and validate it before any
+  // model call, refusing a file the draft's context discovery would
+  // read. The absolute path is kept so `resume` can read it again.
+  const effectiveCwd = deps.cwd ?? process.cwd();
+  let interviewRules: { file: string; text: string } | undefined;
+  if (parsed.interviewRulesFile !== undefined) {
+    const loaded = loadInterviewRulesFile(parsed.interviewRulesFile, {
+      repoPath: effectiveCwd,
+    });
+    if (!loaded.ok) {
+      return { exitCode: 1, stdout: "", stderr: `${loaded.error}\n\n${USAGE}` };
+    }
+    interviewRules = {
+      file: path.resolve(parsed.interviewRulesFile),
+      text: loaded.rules,
+    };
+  }
   // Config-driven lead adapter (PR #180), with the PR #179 test-seam
   // override taking precedence when injected.
-  const effectiveCwd = deps.cwd ?? process.cwd();
   const adapter = deps.newAdapter ?? leadAdapter(effectiveCwd);
   const jsonlMode = parsed.interviewProtocol === "jsonl";
   // Resolve the lead effort: `--effort` flag > per-seat config > high.
@@ -945,6 +997,7 @@ async function runNewCommand(rest: readonly string[], deps: RunCliDeps = {}) {
       now: new Date().toISOString(),
       leadEffort: seatEfforts.lead,
       ...(jsonlMode ? { suppressStdout: true } : {}),
+      ...(interviewRules !== undefined ? { interviewRules } : {}),
       ...(parsed.skipSections !== undefined
         ? { skipSections: [...parsed.skipSections] }
         : {}),

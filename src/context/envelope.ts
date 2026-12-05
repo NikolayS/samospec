@@ -45,18 +45,21 @@ export function wrap(args: WrapArgs): string {
   return `${open}\n${args.content}\n${close}\n${ENVELOPE_SYSTEM_NOTE}\n`;
 }
 
+function resolveNonce(nonce: string | undefined): string {
+  const resolved = (nonce ?? randomBytes(16).toString("hex")).toLowerCase();
+  if (!/^[0-9a-f]{16,}$/i.test(resolved)) {
+    throw new Error("envelope: nonce must be >=16 hex chars");
+  }
+  return resolved;
+}
+
 /** Wrap arbitrary prompt data with a nonce that cannot be predicted by it. */
 export function wrapUntrustedText(
   path: string,
   content: string,
   options: { readonly nonce?: string } = {},
 ): string {
-  const nonce = (
-    options.nonce ?? randomBytes(16).toString("hex")
-  ).toLowerCase();
-  if (!/^[0-9a-f]{16,}$/i.test(nonce)) {
-    throw new Error("envelope: nonce must be >=16 hex chars");
-  }
+  const nonce = resolveNonce(options.nonce);
   const close = `</repo_content_${nonce}>`;
   const safeContent = content.replace(/<(\/?repo_content_)/gi, "&lt;$1");
   const contentSha = createHash("sha256").update(content).digest("hex");
@@ -66,6 +69,29 @@ export function wrapUntrustedText(
     `path="${xmlEscape(path)}" ` +
     `sha="${contentSha}">`;
   return `${open}\n${safeContent}\n${close}\n${ENVELOPE_SYSTEM_NOTE}\n`;
+}
+
+/**
+ * Wrap text supplied by the operator running samospec (not by the
+ * person whose idea it is, and not by the repository), for example the
+ * operator's interview rules. Same nonce delimiter as
+ * `wrapUntrustedText`, so the text cannot close its block early or pass
+ * for one of the prompt's own sections, but without the untrusted-data
+ * note: the caller's text is meant to be followed.
+ */
+export function wrapCallerText(
+  path: string,
+  content: string,
+  options: { readonly nonce?: string } = {},
+): string {
+  const nonce = resolveNonce(options.nonce);
+  const open = `<caller_content_${nonce} path="${xmlEscape(path)}">`;
+  const close = `</caller_content_${nonce}>`;
+  const safeContent = content.replace(
+    /<(\/?(?:caller|repo)_content_)/gi,
+    "&lt;$1",
+  );
+  return `${open}\n${safeContent}\n${close}\n`;
 }
 
 /**

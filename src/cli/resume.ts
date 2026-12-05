@@ -63,7 +63,13 @@ import {
   writeInterview,
   type InterviewResult,
 } from "./interview.ts";
-import { inspectSpec, specPaths, type ChoiceResolvers } from "./new.ts";
+import {
+  dropInterviewRulesFile,
+  inspectSpec,
+  specPaths,
+  type ChoiceResolvers,
+} from "./new.ts";
+import { loadInterviewRulesFile } from "./non-interactive.ts";
 import { PERSONA_FORM_RE, formatPersonaString } from "./persona.ts";
 
 // samospec #180 FIX 1: 600 min, in lockstep with iterate's default
@@ -257,6 +263,31 @@ export async function runResume(
     // Case B: persona present but interview missing. Re-enter interview.
     let interview: InterviewResult | null = null;
     if (!inspected.hasInterview) {
+      // A spec started with --interview-rules-file keeps the file's
+      // path until the interview is recorded; read it again (same checks
+      // as `new`) before any write or model call. Specs started without
+      // it resume exactly as before.
+      let interviewRules: string | undefined;
+      const rulesFile = state.input?.interview_rules_file;
+      if (rulesFile !== undefined) {
+        const loaded = loadInterviewRulesFile(rulesFile, {
+          command: "resume",
+          repoPath: input.cwd,
+        });
+        if (!loaded.ok) {
+          errors.push(
+            `${loaded.error}; restore or fix the file, or start again ` +
+              `with \`samospec new ${input.slug} --force\`.`,
+          );
+          return {
+            exitCode: 1,
+            stdout: lines.join("\n"),
+            stderr: `${errors.join("\n")}\n`,
+          };
+        }
+        interviewRules = loaded.rules;
+      }
+
       notice(`resuming interview for '${input.slug}' (persona: ${personaStr})`);
       nextState = ensurePhaseAtLeast(nextState, "interview", input.now);
       writeState(paths.statePath, nextState);
@@ -275,6 +306,7 @@ export async function runResume(
             ...(state.input?.idea !== undefined
               ? { idea: state.input.idea }
               : {}),
+            ...(interviewRules !== undefined ? { interviewRules } : {}),
             ...(input.leadEffort !== undefined
               ? { effort: input.leadEffort }
               : {}),
@@ -322,6 +354,14 @@ export async function runResume(
           stderr: `${errors.join("\n")}\n`,
         };
       }
+    }
+
+    // interview.json exists now: the rules path is not needed any more.
+    // Saved at once, so every later state.json is free of it.
+    const withoutRulesPath = dropInterviewRulesFile(nextState);
+    if (withoutRulesPath !== nextState) {
+      nextState = withoutRulesPath;
+      writeState(paths.statePath, nextState);
     }
 
     // Case C: interview in hand but SPEC.md missing -> run draft.
@@ -555,7 +595,11 @@ export async function runResume(
     // bumping state. Move state forward to committed+v0.1.
     if (state.phase === "interview" || state.phase === "draft") {
       const committed: State = {
-        ...ensurePhaseAtLeast(state, "draft", input.now),
+        ...ensurePhaseAtLeast(
+          dropInterviewRulesFile(state),
+          "draft",
+          input.now,
+        ),
         round_state: "committed",
         round_index: 0,
         version: V01_VERSION,
