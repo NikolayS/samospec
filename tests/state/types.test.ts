@@ -121,6 +121,23 @@ describe("state/types — state.json zod schema (SPEC §5, §7)", () => {
     expect(parsed.persona?.skill).toBe("security");
   });
 
+  test("input: accepts idea and the interview rules path, nothing else", () => {
+    const parsed = stateSchema.parse({
+      ...minimalState,
+      input: { idea: "x", interview_rules_file: "/rules/interview.txt" },
+    });
+    expect(parsed.input?.interview_rules_file).toBe("/rules/interview.txt");
+    expect(() =>
+      stateSchema.parse({ ...minimalState, input: { idea: "x", wat: 1 } }),
+    ).toThrow();
+    expect(() =>
+      stateSchema.parse({
+        ...minimalState,
+        input: { interview_rules_file: "" },
+      }),
+    ).toThrow();
+  });
+
   test("accepts an exit record with reason + round_index", () => {
     const parsed = stateSchema.parse({
       ...minimalState,

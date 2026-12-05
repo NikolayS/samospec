@@ -160,10 +160,10 @@ export interface RunInterviewInput {
    */
   readonly idea?: string;
   /**
-   * Rules from the service that runs samospec and hosts the result
-   * (`--interview-rules-file`), e.g. what the result cannot do yet.
-   * Shown to the lead in its own block after the idea; never part of
-   * the idea or the spec. Absent or blank: the prompt is unchanged.
+   * Rules from the operator running samospec (`--interview-rules-file`),
+   * e.g. what the result cannot do yet. Shown to the lead in its own
+   * block after the idea; never part of the idea or the spec. Absent or
+   * blank: the prompt is unchanged.
    */
   readonly interviewRules?: string;
 }
@@ -258,18 +258,19 @@ function buildInterviewPrompt(input: {
         "may be unrelated; the questions must be about the idea.\n\n"
       : "";
 
-  // Rules from the service that hosts the result (what it cannot do
-  // yet), so the lead does not offer options it cannot build. Wrapped
-  // in a nonce delimiter like the idea, so the text cannot pass for the
-  // prompt's own sections; unlike the idea it is not marked untrusted,
-  // because the caller means it to be followed.
+  // Rules from the operator running samospec (what the result cannot
+  // do yet), so the lead does not offer options that cannot be built.
+  // Wrapped in a nonce delimiter like the idea, so the text cannot pass
+  // for the prompt's own sections; unlike the idea it is not marked
+  // untrusted, because the operator means it to be followed.
   const rules = input.interviewRules?.trim() ?? "";
   const rulesBlock =
     rules.length > 0
-      ? "## Rules from the service that hosts the website " +
-        "(not the customer's words)\n" +
+      ? "## Rules from the operator running samospec (not the user's words)\n" +
         wrapCallerText("interview-rules.txt", rules) +
-        "\n"
+        "Follow these rules when you choose questions and answer options. " +
+        "They limit what can be built; they are not part of the idea and " +
+        "do not replace it.\n\n"
       : "";
 
   return (

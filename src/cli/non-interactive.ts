@@ -29,7 +29,9 @@
 // see tests/cli/new-answers-file.test.ts, tests/cli/new-accept-persona.test.ts,
 // and tests/cli/new-interview-protocol-jsonl.test.ts.
 
-import { readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
 
 import type { InterviewSelect } from "./interview.ts";
 import type { ChoiceResolvers } from "./new.ts";
@@ -161,39 +163,57 @@ export type LoadInterviewRulesResult =
   | { readonly ok: true; readonly rules: string }
   | { readonly ok: false; readonly error: string };
 
+export interface LoadInterviewRulesOptions {
+  /**
+   * `"resume"` when `samospec resume` reads the path `new` recorded:
+   * the message then names that file instead of a flag the user did
+   * not type.
+   */
+  readonly command?: "new" | "resume";
+  /**
+   * The working directory samospec runs in. When given and it is in a
+   * git work tree, a file inside that work tree is refused unless git
+   * ignores it: context discovery for the draft reads every other file
+   * there, so the rules would reach the draft prompt.
+   */
+  readonly repoPath?: string;
+}
+
 /**
- * Read a `--interview-rules-file <path>`: rules from the service that
- * runs samospec and hosts the result (for example what it cannot do
- * yet). They reach the interview prompt only, never the idea, the
- * spec or a file in the repository.
+ * Read a `--interview-rules-file <path>`: rules from the operator
+ * running samospec (for example what the result cannot do yet). They
+ * reach the interview prompt only, never the idea, the spec or a file
+ * samospec writes.
  *
  * The file must be a regular file (a symbolic link is followed, as
  * for `--idea-file`), at most INTERVIEW_RULES_MAX_BYTES bytes, valid
- * UTF-8 text without NUL bytes, and contain at least one
- * non-whitespace character. Surrounding whitespace is trimmed. Errors
- * are one sentence naming the path and the reason. `samospec resume`
- * reads the file again (its path is kept in state.json), hence the
- * command name in the message.
+ * UTF-8 text without NUL bytes, contain at least one non-whitespace
+ * character, and (with `repoPath`) lie outside the repository or in a
+ * path git ignores. Surrounding whitespace is trimmed. Errors are one
+ * sentence naming the path and the reason.
  */
 export function loadInterviewRulesFile(
   filePath: string,
-  command: "new" | "resume" = "new",
+  options: LoadInterviewRulesOptions = {},
 ): LoadInterviewRulesResult {
-  const prefix = `samospec ${command}: --interview-rules-file`;
+  const prefix =
+    options.command === "resume"
+      ? "samospec resume: the interview rules file recorded by samospec new"
+      : "samospec new: --interview-rules-file";
   const fail = (reason: string): LoadInterviewRulesResult => ({
     ok: false,
     error: `${prefix} ${reason}: ${filePath}`,
   });
+  const tooLarge = (bytes: number): LoadInterviewRulesResult =>
+    fail(
+      `is larger than ${String(INTERVIEW_RULES_MAX_BYTES)} bytes ` +
+        `(${String(bytes)} bytes)`,
+    );
   let raw: Buffer;
   try {
     const stat = statSync(filePath);
     if (!stat.isFile()) return fail("is not a regular file");
-    if (stat.size > INTERVIEW_RULES_MAX_BYTES) {
-      return fail(
-        `is larger than ${String(INTERVIEW_RULES_MAX_BYTES)} bytes ` +
-          `(${String(stat.size)} bytes)`,
-      );
-    }
+    if (stat.size > INTERVIEW_RULES_MAX_BYTES) return tooLarge(stat.size);
     raw = readFileSync(filePath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
@@ -205,18 +225,64 @@ export function loadInterviewRulesFile(
       error: `${prefix} could not be read: ${filePath} (${reason})`,
     };
   }
+  // The file may have grown between stat and read.
+  if (raw.length > INTERVIEW_RULES_MAX_BYTES) return tooLarge(raw.length);
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
   } catch {
     return fail("is not valid UTF-8 text");
   }
-  if (text.includes("\u0000")) return fail("is not valid UTF-8 text");
+  if (text.includes("\u0000")) return fail("is not text (contains a NUL byte)");
   const rules = text.trim();
   if (rules.length === 0) {
     return fail("is empty (no non-whitespace content)");
   }
+  if (
+    options.repoPath !== undefined &&
+    isReadByContextDiscovery(filePath, options.repoPath)
+  ) {
+    const resolved = lstatSync(filePath).isSymbolicLink()
+      ? ` (resolves to ${realpathSync(filePath)})`
+      : "";
+    return {
+      ok: false,
+      error:
+        `${prefix} must be outside the repository or in a path git ` +
+        `ignores: ${filePath}${resolved}`,
+    };
+  }
   return { ok: true, rules };
+}
+
+/**
+ * True when `filePath` (after resolving symbolic links) lies in the git
+ * work tree around `repoPath` and git does not ignore it: context
+ * discovery (`git ls-files` + untracked, not ignored) would then read
+ * it into the draft prompt. Outside a git work tree there is no
+ * context discovery, so nothing is refused.
+ */
+function isReadByContextDiscovery(filePath: string, repoPath: string): boolean {
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd: repoPath,
+    encoding: "utf8",
+  });
+  if (top.status !== 0) return false;
+  const root = realpathSync(top.stdout.trim());
+  const relative = path.relative(root, realpathSync(filePath));
+  if (
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return false;
+  }
+  // `check-ignore` exits 0 only for an ignored path; a tracked file is
+  // never reported as ignored, which is right: discovery reads it.
+  const ignored = spawnSync("git", ["check-ignore", "-q", "--", relative], {
+    cwd: root,
+  });
+  return ignored.status !== 0;
 }
 
 /**

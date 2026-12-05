@@ -72,9 +72,9 @@ export function wrapUntrustedText(
 }
 
 /**
- * Wrap text supplied by the program that runs samospec (not by the
+ * Wrap text supplied by the operator running samospec (not by the
  * person whose idea it is, and not by the repository), for example the
- * rules of the service that hosts the result. Same nonce delimiter as
+ * operator's interview rules. Same nonce delimiter as
  * `wrapUntrustedText`, so the text cannot close its block early or pass
  * for one of the prompt's own sections, but without the untrusted-data
  * note: the caller's text is meant to be followed.

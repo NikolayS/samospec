@@ -200,11 +200,11 @@ export interface RunNewInput {
    */
   readonly leadEffort?: EffortLevel;
   /**
-   * Rules from the service that hosts the result
-   * (`--interview-rules-file`): `text` is the file's validated, trimmed
-   * content and goes to the interview only; `file` is its absolute
-   * path, stored in `state.input.interview_rules_file` so `samospec
-   * resume` reads the rules again.
+   * Rules from the operator running samospec (`--interview-rules-file`):
+   * `text` is the file's validated, trimmed content and goes to the
+   * interview only; `file` is its absolute path, kept in
+   * `state.input.interview_rules_file` until interview.json exists so
+   * `samospec resume` can read the rules again.
    */
   readonly interviewRules?: { readonly file: string; readonly text: string };
 }
@@ -470,9 +470,9 @@ export async function runNew(
     // make progress so a crash leaves a truthful state record.
     // #85: persist input.idea immediately so resume and iterate can
     // thread it into prompt builders even if new is interrupted early.
-    // The interview rules file is kept by path, not by text: this file
+    // The interview rules file is kept by path, not by text (this file
     // is a context file of the draft, and the rules are for the
-    // interview only.
+    // interview only), and only until interview.json exists.
     const stateInput = {
       ...(input.idea.trim().length > 0 ? { idea: input.idea } : {}),
       ...(input.interviewRules !== undefined
@@ -641,6 +641,8 @@ export async function runNew(
     notice(
       `interview complete: ${String(interview.answers.length)} answer(s) recorded.`,
     );
+    // interview.json exists: the rules path is not needed any more.
+    state = dropInterviewRulesFile(state);
 
     // Phase 5 — v0.1 draft.
     state = advancePhase(state, "draft", { now: input.now });
@@ -1073,6 +1075,20 @@ async function proposePersonaInteractive(
 
 function ensureTrailingNewline(s: string): string {
   return s.endsWith("\n") ? s : `${s}\n`;
+}
+
+/**
+ * `state.input.interview_rules_file` is needed only until interview.json
+ * exists (`resume` reads it only to re-run the interview). Dropping it
+ * then keeps the machine path out of every committed state.json and
+ * keeps the spec readable by samospec versions without the option. A
+ * state without the key is returned as is.
+ */
+export function dropInterviewRulesFile(state: State): State {
+  if (state.input?.interview_rules_file === undefined) return state;
+  const { interview_rules_file: _path, ...input } = state.input;
+  const { input: _input, ...rest } = state;
+  return Object.keys(input).length > 0 ? { ...rest, input } : rest;
 }
 
 // ---------- calibration inputs ----------
