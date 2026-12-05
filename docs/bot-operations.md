@@ -135,6 +135,10 @@ come from the usage block), `--force` (archive an existing `<slug>` dir first),
 
 `--idea` and `--idea-file` are **mutually exclusive**.
 
+`--interview-rules-file <path>` passes the operator's rules (what the result
+cannot do) to the interview only. Keep the file outside the repository (or in
+a git-ignored path) and at a stable path until the interview has finished.
+
 #### JSONL interview protocol (for UI wrappers / tight control)
 
 For a bot that wants to _answer_ the interview programmatically rather than
